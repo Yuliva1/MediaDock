@@ -107,6 +107,37 @@ class DownloadTask:
         }
 
 
+def video_format_options(
+    video_fmt_lower: str, target_height: int | None, prefer_h264: bool = False
+) -> dict[str, Any]:
+    """yt-dlp biçim seçimi.
+
+    Çözünürlük her zaman ilk sıralama ölçütüdür. v1.2.0 ve öncesinde "En iyi kalite"
+    seçiliyken codec tercihleri (h264/m4a) çözünürlüğün önüne geçiyordu; YouTube'un
+    sesli tek parça 360p biçimi (18) her seferinde kazanıyor, videolar 360p iniyordu.
+    Codec tercihi yalnızca aynı çözünürlükteki biçimler arasında belirleyicidir.
+
+    ``prefer_h264`` (Premiere modu): en yüksek çözünürlüklü H.264 akışı seçilir; böylece
+    dönüşüm yeniden kodlama yerine hızlı kopyalama olur. H.264 yoksa her biçim kabul edilir.
+    """
+    sort_rules: list[str] = [f"res:{int(target_height)}" if target_height else "res", "fps"]
+    opts: dict[str, Any] = {"format": "bv*+ba/b"}
+    if video_fmt_lower == "mp4":
+        if prefer_h264:
+            opts["format"] = "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[vcodec^=avc1]+ba/bv*+ba/b"
+        sort_rules.extend(["vcodec:h264", "acodec:m4a", "ext:mp4:m4a"])
+        # Seçilen akışlar mp4'e sığmazsa (nadir) yt-dlp mkv'ye düşer; dosya yine bulunur.
+        opts["merge_output_format"] = "mp4/mkv"
+        opts["postprocessor_args"] = {"merger": ["-movflags", "+faststart"]}
+    elif video_fmt_lower == "webm":
+        sort_rules.extend(["vcodec:vp9.2", "acodec:opus", "ext:webm"])
+        opts["merge_output_format"] = "webm/mkv"
+    else:
+        opts["merge_output_format"] = "mkv"
+    opts["format_sort"] = sort_rules
+    return opts
+
+
 def _unique_file_stem(directory: Path, base_stem: str, expected_ext: str) -> str:
     candidate = base_stem
     idx = 2
@@ -408,23 +439,9 @@ class _DownloadWorker(QObject):
                         }
                     ]
             else:
-                ydl_opts["format"] = "bv*+ba/b"
-                sort_rules: list[str] = []
-                if target_h:
-                    sort_rules.append(f"res:{int(target_h)}")
-
-                if video_fmt_lower == "mp4":
-                    sort_rules.extend(["vcodec:h264", "acodec:m4a", "ext:mp4:m4a"])
-                    ydl_opts["merge_output_format"] = "mp4"
-                    ydl_opts["postprocessor_args"] = {"merger": ["-movflags", "+faststart"]}
-                elif video_fmt_lower == "webm":
-                    sort_rules.extend(["vcodec:vp9.2", "acodec:opus", "ext:webm"])
-                    ydl_opts["merge_output_format"] = "webm"
-                else:
-                    ydl_opts["merge_output_format"] = "mkv"
-
-                if sort_rules:
-                    ydl_opts["format_sort"] = sort_rules
+                ydl_opts.update(
+                    video_format_options(video_fmt_lower, target_h, prefer_h264=premiere_opt)
+                )
 
             if item_idx is not None:
                 # Galeri öğesi: gönderinin yalnızca o sıradaki videosu indirilir.
@@ -433,6 +450,16 @@ class _DownloadWorker(QObject):
             info = extract(src_url, ydl_opts, download=True)
             if info and "entries" in info and info["entries"]:
                 info = [e for e in info["entries"] if e][0]
+            if info:
+                picked = info.get("requested_formats") or [info]
+                log_event(
+                    "İndirme biçimi: "
+                    + " + ".join(
+                        f"{f.get('format_id')} ({f.get('height') or '-'}p {f.get('vcodec') or '-'}/{f.get('acodec') or '-'})"
+                        for f in picked
+                    )
+                    + f"  ·  {info.get('extractor_key') or ''}"
+                )
             if info and not self.task.get("thumbnail_path"):
                 t_url = str(info.get("thumbnail") or "")
                 if t_url:

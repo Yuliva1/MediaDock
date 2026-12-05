@@ -100,3 +100,76 @@ def test_update_dialog_skip_emits_version(qapp):
     dlg._on_skip_clicked()
     assert got == ["2.3.4"]
     dlg.deleteLater()
+
+
+@pytest.mark.parametrize("fmt", ["mp4", "webm", "mkv"])
+@pytest.mark.parametrize("height", [None, 720])
+def test_resolution_outranks_codec_preferences(fmt, height):
+    # v1.2.0 ve öncesi: "En iyi kalite"de h264/m4a tercihi çözünürlüğün önüne geçiyordu,
+    # YouTube videoları hep 360p (biçim 18) iniyordu.
+    from core.downloader import video_format_options
+
+    sort = video_format_options(fmt, height)["format_sort"]
+    assert sort[0] == (f"res:{height}" if height else "res")
+    codec_keys = [i for i, k in enumerate(sort) if k.split(":")[0] in ("vcodec", "acodec", "ext")]
+    assert all(i > 0 for i in codec_keys)
+
+
+def _pick_format(formats, **kw):
+    yt_dlp = pytest.importorskip("yt_dlp")
+    from core.downloader import video_format_options
+
+    opts = {"quiet": True, "no_warnings": True, **video_format_options("mp4", None, **kw)}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.process_ie_result(
+            {"id": "t", "title": "t", "formats": formats, "extractor": "test", "extractor_key": "Test",
+             "webpage_url": "https://x"},
+            download=False,
+        )
+    return info["format_id"]
+
+
+def _vf(fid, h, vc, ext="mp4", ac="none"):
+    return {"format_id": fid, "url": f"https://x/{fid}", "ext": ext, "height": h, "width": h * 16 // 9,
+            "vcodec": vc, "acodec": ac, "protocol": "https", "fps": 30}
+
+
+_AUDIO_140 = {"format_id": "140", "url": "https://x/140", "ext": "m4a", "vcodec": "none",
+              "acodec": "mp4a.40.2", "protocol": "https", "abr": 128}
+
+
+def test_premiere_mode_prefers_highest_h264():
+    formats = [_vf("18", 360, "avc1.42001E", ac="mp4a.40.2"), _vf("137", 1080, "avc1.640028"),
+               _vf("401", 2160, "av01.0.12M.08"), _AUDIO_140]
+    assert _pick_format(formats, prefer_h264=True) == "137+140"
+    assert _pick_format(formats) == "401+140"
+    # H.264 hiç yoksa yine de en iyisi iner.
+    assert _pick_format([_vf("401", 2160, "av01.0.12M.08"), _AUDIO_140], prefer_h264=True) == "401+140"
+
+
+def test_best_quality_does_not_pick_combined_360p():
+    # yt-dlp'nin gerçek biçim seçicisiyle, YouTube'un tipik biçim listesi üzerinde.
+    yt_dlp = pytest.importorskip("yt_dlp")
+    from core.downloader import video_format_options
+
+    def v(fid, h, vc, ext="mp4", ac="none"):
+        return {"format_id": fid, "url": f"https://x/{fid}", "ext": ext, "height": h, "width": h * 16 // 9,
+                "vcodec": vc, "acodec": ac, "protocol": "https", "fps": 30}
+
+    formats = [
+        v("18", 360, "avc1.42001E", ac="mp4a.40.2"),
+        v("137", 1080, "avc1.640028"),
+        v("248", 1080, "vp9", ext="webm"),
+        v("136", 720, "avc1.4d401f"),
+        {"format_id": "140", "url": "https://x/140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
+         "protocol": "https", "abr": 128},
+    ]
+    opts = {"quiet": True, "no_warnings": True, **video_format_options("mp4", None)}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.params["merge_output_format"] = "mp4/mkv"
+        info = ydl.process_ie_result(
+            {"id": "t", "title": "t", "formats": formats, "extractor": "test", "extractor_key": "Test",
+             "webpage_url": "https://x"},
+            download=False,
+        )
+    assert info["format_id"] == "137+140"

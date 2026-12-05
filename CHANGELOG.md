@@ -2,6 +2,20 @@
 
 Sürüm numarası tek kaynaktan gelir: `config/constants.py` → `APP_VERSION`.
 
+## 1.2.1 — 2026-12-06
+
+### Düzeltmeler
+- **YouTube videoları "En iyi kalite"de hep 360p iniyordu.** Biçim sıralamasında h264/m4a codec tercihi
+  çözünürlüğün önüne geçiyordu; YouTube'un sesli tek parça 360p biçimi (18) her seferinde seçiliyordu.
+  Uzun videolarda fark çok belirgindi. Artık çözünürlük her zaman ilk ölçüt; codec tercihi yalnızca
+  aynı çözünürlükteki biçimler arasında belirleyici. Sorun 1.0.0'dan beri vardı.
+- yt-dlp 2026.11.23'e yükseltildi: YouTube'un yeni oynatıcısında (05692067) JS doğrulaması
+  ("n challenge") çözülemiyordu.
+- Premiere modu en yüksek çözünürlüklü H.264 akışını seçiyor; dönüşüm uzun videolarda da yeniden
+  kodlama yerine saniyeler süren kopyalama oluyor (H.264 yoksa en iyi akış inip dönüştürülür).
+- Seçilen akışlar MP4/WebM kabına sığmazsa indirme hata vermek yerine MKV'ye düşüyor.
+- Günlüğe indirilen biçim yazılıyor (ör. `137+140 (1080p avc1…)`); hata raporlarında görünür.
+
 ## 1.2.0 — 2026-11-23
 
 Akıllı bağlantı çözücü ve kararlılık sürümü.
