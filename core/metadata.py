@@ -285,6 +285,16 @@ class MediaInfoError(RuntimeError):
     pass
 
 
+# Ana sayfa bu mesajda "Tarayıcı Oturumuyla Dene" düğmesini gösterir.
+LOGIN_REQUIRED = (
+    "Site bu içerik için giriş istiyor (bot kontrolü, yaş sınırı veya üyelik). "
+    "Siteye tarayıcınızda giriş yaptıysanız o oturumla deneyebilirsiniz."
+)
+LOGIN_FAILED_WITH_COOKIES = (
+    "Site giriş istiyor; tarayıcı oturumunuzla da erişilemedi. Siteye giriş yapıp tarayıcıyı tamamen kapatın ve "
+    "tekrar deneyin. Chrome ve Edge çerezlerini kilitleyebildiği için en sorunsuzu Firefox'tur."
+)
+
 EXTRACTOR_BROKEN_MARKERS = (
     "unable to extract",
     "please report this issue",
@@ -344,16 +354,11 @@ def translate_ytdlp_error(err: Exception | str) -> str:
     if NO_VIDEO_MARKER in lower and not _looks_like_extractor_failure(lower):
         return "Bu bağlantıda indirilebilir bir video biçimi bulunamadı. İçerik görsel ya da yalnızca oturumla erişilen bir içerik olabilir."
     if "private" not in lower and any(k in lower for k in ("not a bot", "sign in", "login", "log in")):
-        if cookies_enabled():
-            return (
-                "Bu içerik giriş gerektiriyor ve tarayıcı oturumunuzla da erişilemedi. "
-                "İlgili siteye tarayıcıda giriş yapıp tarayıcıyı kapatarak tekrar deneyin."
-            )
-        return "Bu içerik giriş gerektiriyor. Hesap güvenliği için çerez kullanımı kapalı olduğundan indirilemedi."
+        return LOGIN_FAILED_WITH_COOKIES if cookies_enabled() else LOGIN_REQUIRED
     if any(k in lower for k in ("private video", "private content", "this video is private")):
         return "Bu içerik gizli (özel) olarak ayarlanmış. Yalnızca herkese açık veya erişim izniniz olan içerikler indirilebilir."
     if any(k in lower for k in ("sign in", "login required", "logged-in", "cookies", "authentication", "members-only")):
-        return "Bu içerik platform girişi, yaş doğrulaması veya abonelik gerektiriyor. Yalnızca erişim izni gerektirmeyen içerikler indirilebilir."
+        return LOGIN_FAILED_WITH_COOKIES if cookies_enabled() else LOGIN_REQUIRED
     if any(k in lower for k in ("not available in your country", "geo", "blocked in your country")):
         return "Bu video bulunduğunuz bölge/ülke için erişime kapatılmış."
     if any(k in lower for k in ("video unavailable", "has been removed", "does not exist", "404", "not found")):

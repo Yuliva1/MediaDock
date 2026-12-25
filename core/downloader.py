@@ -126,8 +126,9 @@ def video_format_options(
         if prefer_h264:
             opts["format"] = "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[vcodec^=avc1]+ba/bv*+ba/b"
         sort_rules.extend(["vcodec:h264", "acodec:m4a", "ext:mp4:m4a"])
-        # Seçilen akışlar mp4'e sığmazsa (nadir) yt-dlp mkv'ye düşer; dosya yine bulunur.
-        opts["merge_output_format"] = "mp4/mkv"
+        # Yalnızca "mp4": listeye mkv eklenirse yt-dlp, VP9 (YouTube 4K) ve codec'i
+        # bilinmeyen akışlarda (X/HLS) MP4 yerine MKV üretiyor (v1.2.1 hatası).
+        opts["merge_output_format"] = "mp4"
         opts["postprocessor_args"] = {"merger": ["-movflags", "+faststart"]}
     elif video_fmt_lower == "webm":
         sort_rules.extend(["vcodec:vp9.2", "acodec:opus", "ext:webm"])
@@ -145,6 +146,54 @@ def _unique_file_stem(directory: Path, base_stem: str, expected_ext: str) -> str
         candidate = f"{base_stem} ({idx})"
         idx += 1
     return candidate
+
+
+def inspect_output(ffmpeg: FFmpegManager, task: dict[str, Any], fpath: Path) -> dict[str, Any]:
+    """İnen dosyanın süre/çözünürlük/codec bilgisi ve küçük resmi.
+
+    ffprobe/ffmpeg çalıştırır; arayüzü dondurmaması için indirme iş parçacığında çağrılır.
+    """
+    mode, video_format = task["audio_mode"], task["video_format"]
+    duration = float(task.get("duration") or 0.0)
+    ext = fpath.suffix.lstrip(".").upper()
+    is_image = mode == "image" or (duration == 0 and video_format in ("PNG", "JPG", "WEBP", "Orijinal"))
+    out: dict[str, Any] = {"video_codec": "", "audio_codec": "", "premiere_ready": False}
+
+    if is_image:
+        out.update(resolution="Görsel", format_name=ext or video_format.upper(), duration=0.0)
+        try:
+            from PIL import Image
+
+            with Image.open(fpath) as im:
+                out["resolution"] = f"{im.width}x{im.height}"
+        except Exception:
+            pass
+    else:
+        probe = ffmpeg.probe_media(fpath)
+        out.update(duration=probe.duration or duration, video_codec=probe.video_codec, audio_codec=probe.audio_codec)
+        if mode != "video":
+            out.update(resolution=f"Ses ({mode.upper()})", format_name=mode.upper(), premiere_ready=True)
+        else:
+            out.update(
+                resolution=probe.resolution_label or task["quality_label"],
+                format_name=ext or video_format.upper(),
+                premiere_ready=bool(task.get("premiere_optimize") or probe.is_premiere_mp4_ready),
+            )
+    if mode == "image":
+        out["video_codec"] = "Görsel"
+
+    thumb = str(task.get("thumbnail_path") or "")
+    if not thumb or not Path(thumb).is_file():
+        if mode == "video":
+            from config.paths import THUMBNAILS_DIR
+
+            gen_thumb = THUMBNAILS_DIR / f"local_{task['task_id']}.jpg"
+            if ffmpeg.extract_thumbnail(fpath, gen_thumb, out["duration"]):
+                thumb = str(gen_thumb)
+        elif is_image:
+            thumb = str(fpath)
+    out["thumbnail_path"] = thumb
+    return out
 
 
 class _DownloadWorker(QObject):
@@ -167,6 +216,7 @@ class _DownloadWorker(QObject):
     ) -> None:
         super().__init__()
         self.task = dict(task_snapshot)
+        self.output_info: dict[str, Any] = {}
         self.ffmpeg_mgr = ffmpeg_mgr
         self.pause_event = pause_event
         self.cancel_event = cancel_event
@@ -302,7 +352,7 @@ class _DownloadWorker(QObject):
                 "eta_seconds": 0,
             },
         )
-        self.completed.emit(task_id, str(dest))
+        self._finish_with(task_id, dest)
 
     def run(self) -> None:
         task_id = self.task["task_id"]
@@ -467,6 +517,7 @@ class _DownloadWorker(QObject):
                     vid = str(info.get("id") or file_stem)
                     cached = cache_thumbnail(t_url, f"{plat}_{vid}")
                     if cached:
+                        self.task["thumbnail_path"] = cached
                         self.metadata_enriched.emit(task_id, {"thumbnail_path": cached})
 
             self._check_interrupt()
@@ -527,7 +578,7 @@ class _DownloadWorker(QObject):
                     "eta_seconds": 0,
                 },
             )
-            self.completed.emit(task_id, str(resolved_file))
+            self._finish_with(task_id, resolved_file)
 
         except _TaskPausedException:
             self.paused.emit(task_id)
@@ -539,6 +590,13 @@ class _DownloadWorker(QObject):
                 log_extraction_error(url, exc)
             msg = translate_ytdlp_error(exc)
             self.failed.emit(task_id, msg)
+
+    def _finish_with(self, task_id: str, path: Path) -> None:
+        try:
+            self.output_info = inspect_output(self.ffmpeg_mgr, self.task, path)
+        except Exception as exc:
+            log_event(f"İnen dosya incelenemedi: {exc}")  # dosya sağlam; yalnızca ayrıntılar eksik
+        self.completed.emit(task_id, str(path))
 
     def _locate_output_file(
         self,
@@ -875,42 +933,14 @@ class DownloadManager(QObject):
         fpath = Path(final_filepath)
         file_size = fpath.stat().st_size if fpath.is_file() else task.total_bytes
 
-        if task.audio_mode == "image" or (task.duration == 0 and task.video_format in ("PNG", "JPG", "WEBP", "Orijinal")):
-            res_label = "Görsel"
-            try:
-                from PIL import Image
-                with Image.open(fpath) as im:
-                    res_label = f"{im.width}x{im.height}"
-            except Exception:
-                pass
-            fmt_name = fpath.suffix.lstrip(".").upper() or task.video_format.upper()
-            premiere_ready = False
-            probe = None
-            duration = 0.0
-        elif task.audio_mode != "video":
-            probe = self._ffmpeg.probe_media(fpath) if fpath.is_file() else None
-            duration = probe.duration if (probe and probe.duration > 0) else task.duration
-            res_label = f"Ses ({task.audio_mode.upper()})"
-            fmt_name = task.audio_mode.upper()
-            premiere_ready = True
-        else:
-            probe = self._ffmpeg.probe_media(fpath) if fpath.is_file() else None
-            duration = probe.duration if (probe and probe.duration > 0) else task.duration
-            res_label = (probe.resolution_label if (probe and probe.resolution_label) else task.quality_label)
-            fmt_name = fpath.suffix.lstrip(".").upper() or task.video_format.upper()
-            premiere_ready = bool(task.premiere_optimize or (probe and probe.is_premiere_mp4_ready))
-
-        thumb_path = task.thumbnail_path
-        if (not thumb_path or not Path(thumb_path).is_file()) and task.audio_mode == "video":
-            from config.paths import THUMBNAILS_DIR
-
-            gen_thumb = THUMBNAILS_DIR / f"local_{task.task_id}.jpg"
-            if self._ffmpeg.extract_thumbnail(fpath, gen_thumb, duration):
-                thumb_path = str(gen_thumb)
-                task.thumbnail_path = thumb_path
-        elif (not thumb_path or not Path(thumb_path).is_file()) and (task.audio_mode == "image" or duration == 0):
-            thumb_path = str(fpath)
-            task.thumbnail_path = thumb_path
+        running = self._running.get(task_id)
+        info = dict(running[1].output_info) if running else {}
+        duration = float(info.get("duration") or task.duration or 0.0)
+        res_label = str(info.get("resolution") or task.quality_label)
+        fmt_name = str(info.get("format_name") or fpath.suffix.lstrip(".").upper())
+        premiere_ready = bool(info.get("premiere_ready"))
+        thumb_path = str(info.get("thumbnail_path") or task.thumbnail_path)
+        task.thumbnail_path = thumb_path
 
         task.final_path = str(fpath)
         task.total_bytes = file_size
@@ -933,8 +963,8 @@ class DownloadManager(QObject):
             duration=duration,
             resolution=res_label,
             format_name=fmt_name,
-            video_codec="Görsel" if task.audio_mode == "image" else (probe.video_codec if probe else ""),
-            audio_codec=probe.audio_codec if probe else "",
+            video_codec=str(info.get("video_codec") or ""),
+            audio_codec=str(info.get("audio_codec") or ""),
             file_size=file_size,
             thumbnail_path=thumb_path,
             premiere_ready=premiere_ready,

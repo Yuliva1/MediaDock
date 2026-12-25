@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -187,7 +187,11 @@ class HistoryPage(QWidget):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Geçmişte video başlığı, platform veya bağlantı ara...")
         self.search_input.setStyleSheet("border: none; background: transparent; padding: 5px 2px;")
-        self.search_input.textChanged.connect(lambda _: self.refresh())
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(self.refresh)
+        self.search_input.textChanged.connect(lambda _: self._search_timer.start())
 
         sf_layout.addWidget(self.search_icon)
         sf_layout.addWidget(self.search_input, 1)
@@ -247,6 +251,10 @@ class HistoryPage(QWidget):
     def _go_page(self, delta: int) -> None:
         self._page = max(1, min(self._total_pages, self._page + delta))
         self.refresh(reset_page=False)
+
+    def refresh_if_visible(self) -> None:
+        if self.isVisible():
+            self.refresh(reset_page=False)
 
     def refresh(self, reset_page: bool = True) -> None:
         if not hasattr(self, "_page"):
@@ -328,4 +336,4 @@ class HistoryPage(QWidget):
         self._palette = palette
         self.search_icon.setPixmap(get_pixmap("search", palette.text_secondary, 15))
         self.clear_btn.setIcon(get_icon("trash", palette.text_primary, 14))
-        self.refresh()
+        self.refresh_if_visible()

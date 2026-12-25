@@ -1,11 +1,16 @@
 from pathlib import Path
 
+from PyInstaller.utils.hooks import copy_metadata
+
 ROOT = Path(SPECPATH)
 ASSETS_ICONS = ROOT / "assets" / "icons"
 ICO_FILE = ASSETS_ICONS / "mediadock.ico"
 VERSION_FILE = ROOT / "version_info.txt"
 
 datas = []
+# Gömülü sürümler çalışırken okunur: indirilmiş yt-dlp ile karşılaştırılır (core/ytdlp_updater.py).
+for _dist in ("yt-dlp", "yt-dlp-ejs"):
+    datas += copy_metadata(_dist)
 if ASSETS_ICONS.exists():
     datas.append((str(ASSETS_ICONS), "assets/icons"))
 

@@ -83,13 +83,23 @@ def test_tweet_id_from_url(url, expected):
     assert x_photos.tweet_id_from_url(url) == expected
 
 
-def test_syndication_token_matches_ytdlp():
-    jsinterp = pytest.importorskip("yt_dlp.jsinterp")
-    import math
+def test_x_post_keeps_photos_videos_and_order():
+    def m(kind, name):
+        return {"type": kind, "media_url_https": f"https://pbs.twimg.com/media/{name}.jpg",
+                "original_info": {"width": 10, "height": 20}}
 
-    tid = "1577855540407197696"
-    expected = jsinterp.js_number_to_string((int(tid) / 1e15) * math.pi, 36).translate(
-        str.maketrans(dict.fromkeys("0."))
-    )
-    assert x_photos.syndication_token(tid) == expected
-    assert x_photos.syndication_token(tid)
+    status = {
+        "full_text": "A &amp; B https://t.co/xyz",
+        "user": {"screen_name": "biri"},
+        "extended_entities": {"media": [m("video", "v1"), m("photo", "p1")]},
+        "quoted_status": {"extended_entities": {"media": [m("animated_gif", "v2")]}},
+    }
+    post = x_photos.post_from_status("https://x.com/biri/status/1", "1", status)
+    assert [(i.kind, i.video_index) for i in post.media] == [("video", 1), ("image", 0), ("video", 2)]
+    assert post.media[1].url.endswith("p1.jpg?name=orig")
+    assert (post.author, post.text, post.has_photos) == ("biri", "A & B", True)
+
+
+def test_ytdlp_still_offers_the_x_method_we_use():
+    twitter = pytest.importorskip("yt_dlp.extractor.twitter")
+    assert callable(getattr(twitter.TwitterIE, "_extract_status", None))

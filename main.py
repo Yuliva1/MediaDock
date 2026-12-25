@@ -111,12 +111,51 @@ def main() -> int:
     engine_updater.message.connect(window.show_toast)
 
     if "--self-test" in sys.argv:
+        _self_test_engine()
         QTimer.singleShot(800, window.close)
     else:
         QTimer.singleShot(6000, engine_updater.start)
 
     code = app.exec()
     return _finish(code)
+
+
+def _self_test_engine() -> None:
+    """Paketlenmiş uygulamada motoru sınar; sonuç günlüğe yazılır.
+
+    ``MediaDock.exe --self-test --url=<bağlantı>`` bağlantıyı indirmeden çözer.
+    """
+    import yt_dlp_ejs
+
+    from core import ytdlp_updater
+    from core.downloader import video_format_options
+    from core.extractor import extract
+    from core.js_runtime import describe
+
+    log_event(
+        f"SELF-TEST yt-dlp={ytdlp_updater.running_version()} ejs={yt_dlp_ejs.version} "
+        f"gömülü={ytdlp_updater._dist_version('yt-dlp')} indirilmiş={ytdlp_updater.override_version() or '-'} "
+        f"js={describe()[1]}"
+    )
+    for arg in sys.argv:
+        if not arg.startswith("--url="):
+            continue
+        warnings: list[str] = []
+
+        class _Log:
+            def debug(self, msg: str) -> None:
+                pass
+
+            def warning(self, msg: str) -> None:
+                warnings.append(msg[:160])
+
+            error = warning
+
+        try:
+            info = extract(arg[6:], {"quiet": True, "logger": _Log(), **video_format_options("mp4", None)}) or {}
+            log_event(f"SELF-TEST OK {info.get('format_id')} {info.get('height')}p .{info.get('ext')} uyarı={warnings}")
+        except Exception as exc:
+            log_event(f"SELF-TEST HATA {exc} uyarı={warnings}")
 
 
 def _finish(code: int) -> int:
@@ -131,6 +170,16 @@ def _finish(code: int) -> int:
     except Exception:
         pass
     # Çalışan QThread nesneleri Python kapanışında yok edilirse Qt süreci abort() eder.
+    # os._exit de DLL temizliğini çalıştırıp Qt içinde çökebildiği için süreç doğrudan bitirilir.
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.ole32.OleFlushClipboard()  # kopyalanan metin kapanıştan sonra da kalsın
+        except Exception:
+            pass
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code & 0xFFFFFFFF)
     os._exit(code)
 
 

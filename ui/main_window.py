@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QThread, QTimer
 from PySide6.QtWidgets import (
@@ -25,6 +26,7 @@ from config.theme import ThemePalette, build_stylesheet, get_theme
 from core import threads
 from core.database import DatabaseManager
 from core.downloader import DownloadManager, DownloadOptions, reveal_in_explorer
+from core.extractor import warm_up
 from core.ffmpeg import FFmpegManager
 from core.metadata import MetadataController, VideoMetadata, extract_urls_from_text
 from core.scanner import LibraryScanner
@@ -224,6 +226,10 @@ class MainWindow(QMainWindow):
         self.download_mgr.restore_persisted_tasks()
         self._refresh_sidebar_badges()
 
+        # yt-dlp arka planda yüklenir; ilk yapıştırılan bağlantı beklemez.
+        threading.Thread(target=warm_up, name="ytdlp-warmup", daemon=True).start()
+        QTimer.singleShot(5000, self._run_dependency_check)
+
         if self.settings.data.auto_scan_library:
             self.scanner.scan(self.settings.data.download_dir)
 
@@ -345,9 +351,9 @@ class MainWindow(QMainWindow):
 
     def _on_download_completed(self, task: dict, media_id: int) -> None:
         title = str(task.get("title") or "Medya")
-        self.library_page.refresh()
-        self.favorites_page.refresh()
-        self.history_page.refresh()
+        self.library_page.refresh_if_visible()
+        self.favorites_page.refresh_if_visible()
+        self.history_page.refresh_if_visible()
         self._refresh_sidebar_badges()
 
         self.show_toast(f"Tamamlandı: {title[:48]}", "success")
@@ -367,14 +373,14 @@ class MainWindow(QMainWindow):
         self.show_toast(f"İndirme hatası: {error_message[:65]}", "error")
 
     def _on_library_modified(self) -> None:
-        self.library_page.refresh()
-        self.favorites_page.refresh()
+        self.library_page.refresh_if_visible()
+        self.favorites_page.refresh_if_visible()
         self._refresh_sidebar_badges()
 
     def _on_scan_completed(self, added_count: int) -> None:
         self.settings_page.notify_scan_finished()
         if added_count > 0:
-            self.library_page.refresh()
+            self.library_page.refresh_if_visible()
             self._refresh_sidebar_badges()
             self.show_toast(f"{added_count} yeni medya dosyası kütüphaneye eklendi.", "success")
 

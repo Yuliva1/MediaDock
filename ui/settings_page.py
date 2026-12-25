@@ -469,6 +469,10 @@ class SettingsPage(QWidget):
         self.cookies_toggle.toggled.connect(
             lambda v: self._settings.update(use_browser_cookies=v)
         )
+        # Ana sayfadaki "Tarayıcı Oturumuyla Dene" de bu ayarı açar.
+        self._settings.settings_changed.connect(
+            lambda: self.cookies_toggle.setChecked(self._settings.data.use_browser_cookies, emit_signal=False)
+        )
         engine_card.add_row(
             "Tarayıcı Çerezlerini Kullan",
             "Giriş gerektiren sitelerde tarayıcınızdaki oturumu denemeye izin verir. "

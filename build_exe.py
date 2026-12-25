@@ -137,6 +137,17 @@ def copy_deno_into_dist() -> None:
     print(f"Eklendi: {Path(deno).name}")
 
 
+def check_engine_versions() -> None:
+    """yt-dlp ile YouTube çözücüsü (yt-dlp-ejs) uyuşmuyorsa derlemeyi durdurur."""
+    from importlib import metadata
+
+    from yt_dlp.extractor.youtube.jsc._builtin.vendor import VERSION as required
+
+    installed = metadata.version("yt-dlp-ejs")
+    if required.split(".")[:2] != installed.split(".")[:2]:
+        raise SystemExit(f"yt-dlp-ejs {required} gerekli, {installed} kurulu: pip install yt-dlp-ejs=={required}")
+
+
 def find_iscc() -> Path | None:
     on_path = shutil.which("iscc")
     if on_path:
@@ -150,6 +161,7 @@ def build() -> int:
     export_svg_assets()
     generate_app_ico()
     write_version_info()
+    check_engine_versions()
     print(f"Sürüm: {APP_VERSION}")
 
     dist_app = ROOT / "dist" / "MediaDock"

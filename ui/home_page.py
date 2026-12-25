@@ -28,7 +28,9 @@ from config.settings import SettingsManager
 from config.theme import ThemePalette, get_theme
 from core import smart_resolve
 from core.downloader import DownloadOptions
+from core.extractor import is_instagram_url
 from core.metadata import (
+    LOGIN_REQUIRED,
     MetadataController,
     VideoMetadata,
     extract_urls_from_text,
@@ -235,8 +237,19 @@ class HomePage(QWidget):
         self.err_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.err_copy_btn.clicked.connect(self._copy_error_details)
 
+        self.err_login_btn = QPushButton("Tarayıcı Oturumuyla Dene")
+        self.err_login_btn.setObjectName("PrimaryButton")
+        self.err_login_btn.setToolTip(
+            "Bu sitenin çerezleri tarayıcınızdan okunur ve yalnızca giriş isteyen indirmelerde kullanılır.\n"
+            "Ayarlar'dan istediğiniz zaman kapatabilirsiniz. Instagram için ayrı izin gerekir."
+        )
+        self.err_login_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.err_login_btn.clicked.connect(self._retry_with_browser_session)
+        self.err_login_btn.hide()
+
         err_layout.addWidget(self.err_icon, 0, Qt.AlignmentFlag.AlignTop)
         err_layout.addWidget(self.err_lbl, 1)
+        err_layout.addWidget(self.err_login_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         err_layout.addWidget(self.err_copy_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         err_layout.addWidget(self.err_retry_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         c_layout.addWidget(self.error_card)
@@ -577,7 +590,12 @@ class HomePage(QWidget):
         self.preview_card.hide()
         self.platforms_hint_panel.hide()
         self.err_lbl.setText(message)
+        self.err_login_btn.setVisible(message == LOGIN_REQUIRED and not is_instagram_url(self._last_fetched_url))
         self.error_card.show()
+
+    def _retry_with_browser_session(self) -> None:
+        self._settings.update(use_browser_cookies=True)
+        self._trigger_fetch(force=True)
 
     def _on_meta_ready(self, meta: VideoMetadata) -> None:
         self._current_meta = meta

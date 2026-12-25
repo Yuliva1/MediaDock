@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -70,12 +71,25 @@ class FFmpegManager:
         self.ffmpeg_path: str = ""
         self.ffprobe_path: str = ""
         self.ffmpeg_version: str = ""
-        self.refresh(self.custom_path)
+        # Sürüm sorgusu ffmpeg.exe'yi çalıştırır (~0,5 sn); açılışta pencereyi bekletmesin.
+        self.refresh(self.custom_path, wait=False)
 
-    def refresh(self, custom_path: str = "") -> None:
+    def refresh(self, custom_path: str = "", wait: bool = True) -> None:
         self.custom_path = custom_path.strip()
         self.ffmpeg_path, self.ffprobe_path = self._discover_binaries(self.custom_path)
-        self.ffmpeg_version = self._read_ffmpeg_version(self.ffmpeg_path) if self.ffmpeg_path else ""
+        path = self.ffmpeg_path
+        if not path or wait:
+            self.ffmpeg_version = self._read_ffmpeg_version(path) if path else ""
+            return
+
+        self.ffmpeg_version = "Hazır"
+
+        def query() -> None:
+            version = self._read_ffmpeg_version(path)
+            if self.ffmpeg_path == path:  # bu arada başka bir ffmpeg seçilmiş olabilir
+                self.ffmpeg_version = version
+
+        threading.Thread(target=query, name="ffmpeg-version", daemon=True).start()
 
     def _discover_binaries(self, custom_path: str) -> tuple[str, str]:
         exe_suffix = ".exe" if sys.platform == "win32" else ""
@@ -189,10 +203,10 @@ class FFmpegManager:
         ytdlp_ok = False
         ytdlp_ver = "Bulunamadı"
         try:
-            import yt_dlp.version
+            from core.ytdlp_updater import quick_version
 
-            ytdlp_ok = True
-            ytdlp_ver = yt_dlp.version.__version__
+            ytdlp_ver = quick_version() or ytdlp_ver
+            ytdlp_ok = ytdlp_ver != "Bulunamadı"
         except Exception:
             pass
 

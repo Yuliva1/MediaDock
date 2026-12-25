@@ -2,6 +2,26 @@
 
 Sürüm numarası tek kaynaktan gelir: `config/constants.py` → `APP_VERSION`.
 
+## 1.2.2 — 2026-12-25
+
+### Düzeltmeler
+- **MP4 seçiliyken bazı videolar MKV iniyordu** (YouTube 4K ve Shorts, X videoları). 1.2.1'de eklenen
+  "mp4/mkv" ayarından kaynaklanıyordu; MP4 seçince artık her zaman MP4 iniyor.
+- **YouTube motoru kendini güncelledikten sonra bozuluyordu.** yt-dlp güncelleniyor ama birlikte çalıştığı
+  çözücü (yt-dlp-ejs) eski kalıyordu. Artık ikisi birlikte kuruluyor; uyumsuz ya da gömülü olandan eski
+  paket kullanılmıyor ve kendiliğinden onarılıyor.
+- **X (Twitter) fotoğrafları inmiyordu.** X, kullanılan adresi kapattı; fotoğraflar artık videolarla aynı
+  yoldan alınıyor.
+- İndirme sürerken uygulama kapatılınca oluşabilen çökme giderildi.
+- Fotoğraf kartlarında "SES · IMAGE" yerine "FOTOĞRAF · JPG" yazıyor; menüdeki "Medya Kütüphanesi" kesilmiyor.
+
+### İyileştirmeler
+- Pencere belirgin şekilde daha hızlı açılıyor; sayfalar yalnızca açıldığında yükleniyor.
+- İndirme bitince arayüz donmuyor, kütüphanede bulunduğunuz sayfa ve kaydırma korunuyor.
+- Kütüphane ve geçmiş aramasında yazarken takılma giderildi.
+- Giriş isteyen bağlantılarda **Tarayıcı Oturumuyla Dene** düğmesi (Instagram hariç).
+- yt-dlp 2026.12.12, yt-dlp-ejs 0.9.0.
+
 ## 1.2.1 — 2026-12-06
 
 ### Düzeltmeler

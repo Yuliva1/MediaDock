@@ -173,3 +173,61 @@ def test_best_quality_does_not_pick_combined_360p():
             download=False,
         )
     assert info["format_id"] == "137+140"
+
+
+def _picked_ext(formats, fmt="mp4"):
+    yt_dlp = pytest.importorskip("yt_dlp")
+    from core.downloader import video_format_options
+
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, **video_format_options(fmt, None)}) as ydl:
+        return ydl.process_ie_result(
+            {"id": "t", "title": "t", "formats": formats, "extractor": "test", "extractor_key": "Test",
+             "webpage_url": "https://x"},
+            download=False,
+        )["ext"]
+
+
+@pytest.mark.parametrize("vcodec,ext", [("vp9", "webm"), ("av01.0.12M.08", "mp4"), ("avc1.640028", "mp4")])
+@pytest.mark.parametrize("acodec", ["mp4a.40.2", None])
+def test_mp4_choice_always_produces_mp4(vcodec, ext, acodec):
+    # v1.2.1: "mp4/mkv" yüzünden VP9 (YouTube 4K, Shorts) ve X videoları MKV iniyordu.
+    audio = {**_AUDIO_140, "acodec": acodec}
+    assert _picked_ext([_vf("1", 2160, vcodec, ext=ext), audio]) == "mp4"
+
+
+def test_thumbnail_is_not_reloaded_on_every_progress_tick(qapp, tmp_path, monkeypatch):
+    from PIL import Image
+
+    from ui.widgets import custom_widgets as cw
+
+    img = tmp_path / "a.jpg"
+    Image.new("RGB", (32, 18)).save(img)
+    loads: list[str] = []
+    real = cw.QPixmap
+    monkeypatch.setattr(cw, "QPixmap", lambda p: (loads.append(p), real(p))[1])
+    thumb = cw.RoundedThumbnail(width=32, height=18, radius=2)
+    for _ in range(5):
+        thumb.set_thumbnail(str(img))
+    assert len(loads) == 1
+
+
+def test_hard_exit_with_running_thread_returns_clean_code():
+    # Kapanışta iş sürerken Qt'nin abort()'u / DLL temizliğinde çökme olmamalı.
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import time, main\n"
+        "from PySide6.QtCore import QThread\n"
+        "from PySide6.QtWidgets import QApplication, QWidget\n"
+        "from core import threads\n"
+        "app = QApplication([]); w = QWidget(); w.show(); app.processEvents()\n"
+        "class T(QThread):\n"
+        "    def run(self): time.sleep(30)\n"
+        "t = threads.track(T()); t.start()\n"
+        "threads.wait_all = lambda ms: False\n"
+        "main._finish(0)\n"
+    )
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    assert subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, timeout=25).returncode == 0

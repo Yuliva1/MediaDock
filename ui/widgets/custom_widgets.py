@@ -216,6 +216,7 @@ class RoundedThumbnail(QWidget):
         super().__init__(parent)
         self._radius = radius
         self._pixmap: QPixmap | None = None
+        self._loaded_path: str = ""
         self._badge_text: str = ""
         self._is_audio = is_audio
         self._palette = get_theme()
@@ -227,10 +228,15 @@ class RoundedThumbnail(QWidget):
         self.update()
 
     def set_thumbnail(self, image_path: str | None, is_audio: bool = False) -> None:
+        # İndirme sürerken bu saniyede ~8 kez çağrılır; aynı resim yeniden okunmaz.
+        if image_path and image_path == self._loaded_path and is_audio == self._is_audio:
+            return
         self._is_audio = is_audio
+        self._loaded_path = ""
         if image_path and Path(image_path).is_file():
             pm = QPixmap(image_path)
             self._pixmap = pm if not pm.isNull() else None
+            self._loaded_path = image_path if self._pixmap is not None else ""
         else:
             self._pixmap = None
         self.update()

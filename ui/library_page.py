@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -65,8 +65,14 @@ class LibraryPage(QWidget):
         self._total_pages = 1
         self._total_items = 0
 
+        # Her tuşta 48 kart yeniden kurulmasın; yazma durunca aranır.
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(lambda: self.refresh(reload_platforms=False))
+
+        # Kartlar sayfa açılınca yüklenir (MainWindow._switch_page).
         self._build_ui()
-        self.refresh()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -125,7 +131,7 @@ class LibraryPage(QWidget):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Dosya adı, başlık veya kanal ara...")
         self.search_input.setStyleSheet("border: none; background: transparent; padding: 5px 2px;")
-        self.search_input.textChanged.connect(lambda _: self.refresh(reload_platforms=False))
+        self.search_input.textChanged.connect(lambda _: self._search_timer.start())
 
         sf_layout.addWidget(self.search_icon)
         sf_layout.addWidget(self.search_input, 1)
@@ -286,6 +292,18 @@ class LibraryPage(QWidget):
             self._current_page += 1
             self.refresh(reload_platforms=False, reset_page=False)
 
+    def refresh_if_visible(self) -> None:
+        """Arka plan olaylarında (indirme bitti vb.) sayfayı ve kaydırmayı koruyarak yeniler.
+
+        Görünmüyorsa iş yapılmaz; sayfa açılırken zaten yenilenir.
+        """
+        if not self.isVisible():
+            return
+        scroll = self.grid_scroll if self._view_mode == "grid" else self.list_scroll
+        pos = scroll.verticalScrollBar().value()
+        self.refresh(reset_page=False)
+        QTimer.singleShot(0, lambda: scroll.verticalScrollBar().setValue(pos))
+
     def refresh(self, reload_platforms: bool = True, reset_page: bool = True) -> None:
         if reload_platforms:
             self._reload_platform_choices()
@@ -419,4 +437,4 @@ class LibraryPage(QWidget):
         self.list_btn.setIcon(
             get_icon("list", palette.text_primary if self._view_mode == "list" else palette.text_secondary, 15)
         )
-        self.refresh(reload_platforms=False)
+        self.refresh_if_visible()

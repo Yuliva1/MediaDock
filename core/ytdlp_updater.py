@@ -11,6 +11,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable
+from importlib import metadata
 from pathlib import Path
 
 import requests
@@ -22,12 +23,16 @@ from core.logutil import log_event
 PKG_DIR: Path = DATA_DIR / "ytdlp_pkg"
 _STAMP_FILE: Path = DATA_DIR / "ytdlp_last_check.txt"
 PYPI_JSON_URL = "https://pypi.org/pypi/yt-dlp/json"
+EJS_JSON_URL = "https://pypi.org/pypi/yt-dlp-ejs/{version}/json"
 CHECK_INTERVAL_SECONDS = 24 * 3600
 MAX_WHEEL_BYTES = 40 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 WHEEL_HOST = "files.pythonhosted.org"
 
 _VERSION_RE = re.compile(r"""__version__\s*=\s*['"]([^'"]+)['"]""")
+_EJS_REQUIREMENT_RE = re.compile(r"^Requires-Dist:\s*yt[-_]dlp[-_]ejs\s*==\s*([0-9][0-9.]*)", re.MULTILINE | re.IGNORECASE)
+_SOLVER_VERSION_RE = re.compile(r"""^VERSION\s*=\s*['"]([^'"]+)['"]""", re.MULTILINE)
+_EJS_VERSION_RE = re.compile(r"""^(?:__version__\s*=\s*)?version\s*=\s*['"]([^'"]+)['"]""", re.MULTILINE)
 _work_lock = threading.Lock()
 _last_attempt = 0.0
 
@@ -51,6 +56,66 @@ def override_version() -> str:
     return m.group(1) if m else ""
 
 
+def _dist_version(name: str) -> str:
+    """Uygulamaya gömülü paketin sürümü (paketi import etmeden)."""
+    try:
+        return metadata.version(name)
+    except Exception:
+        return ""
+
+
+def _read_match(path: Path, pattern: re.Pattern[str]) -> str:
+    try:
+        m = pattern.search(path.read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    return m.group(1) if m else ""
+
+
+def _required_solver_version() -> str:
+    info = PKG_DIR / "yt_dlp" / "extractor" / "youtube" / "jsc" / "_builtin" / "vendor" / "_info.py"
+    return _read_match(info, _SOLVER_VERSION_RE)
+
+
+def _solver_version_available() -> str:
+    own = _read_match(PKG_DIR / "yt_dlp_ejs" / "_version.py", _EJS_VERSION_RE)
+    return own or _dist_version("yt-dlp-ejs")
+
+
+def override_problem() -> str:
+    """İndirilmiş paket neden kullanılamaz? Kullanılabilirse boş metin döner.
+
+    ``solver``: yt-dlp ile YouTube çözücüsünün (yt-dlp-ejs) sürümleri uyuşmuyor. v1.2.1 ve
+    öncesi yalnızca yt-dlp'yi güncelliyordu; yeni yt-dlp eski çözücüyü reddettiğinden
+    YouTube biçimleri eksik kalıyordu.
+    ``stale``: uygulamaya gömülü yt-dlp, indirilmiş olandan daha yeni.
+    """
+    ver = override_version()
+    if not ver:
+        return "missing"
+    bundled = _dist_version("yt-dlp")
+    if bundled and is_newer(bundled, ver):
+        return "stale"
+    required, available = _required_solver_version(), _solver_version_available()
+    if required and available and version_tuple(required)[:2] != version_tuple(available)[:2]:
+        return "solver"
+    return ""
+
+
+def usable_override_version() -> str:
+    return "" if override_problem() else override_version()
+
+
+def quick_version() -> str:
+    """Etkin yt-dlp sürümü; henüz yüklenmediyse yüklemeden okur (açılışı yavaşlatmaz)."""
+    loaded = sys.modules.get("yt_dlp.version")
+    if loaded is not None:
+        return str(getattr(loaded, "__version__", ""))
+    if _finder is not None:
+        return override_version()
+    return _dist_version("yt-dlp") or running_version()
+
+
 def running_version() -> str:
     try:
         import yt_dlp.version
@@ -67,7 +132,9 @@ class _OverrideFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):  # type: ignore[no-untyped-def]
         if fullname == "yt_dlp":
             return importlib.machinery.PathFinder.find_spec(fullname, [str(PKG_DIR)], target)
-        if fullname.startswith("yt_dlp.") and path:
+        if fullname == "yt_dlp_ejs" and (PKG_DIR / "yt_dlp_ejs" / "__init__.py").is_file():
+            return importlib.machinery.PathFinder.find_spec(fullname, [str(PKG_DIR)], target)
+        if fullname.startswith(("yt_dlp.", "yt_dlp_ejs.")) and path:
             return importlib.machinery.PathFinder.find_spec(fullname, path, target)
         return None
 
@@ -81,6 +148,10 @@ def activate_override() -> bool:
     if _finder is not None or "yt_dlp" in sys.modules:
         return False
     if not (PKG_DIR / "yt_dlp" / "__init__.py").is_file():
+        return False
+    problem = override_problem()
+    if problem:
+        log_event(f"İndirilmiş yt-dlp {override_version()} kullanılmadı ({problem}); gömülü sürüm etkin.")
         return False
     _finder = _OverrideFinder()
     sys.meta_path.insert(0, _finder)
@@ -98,7 +169,7 @@ def disable_override() -> bool:
             pass
         _finder = None
         removed = True
-    for name in [m for m in sys.modules if m == "yt_dlp" or m.startswith("yt_dlp.")]:
+    for name in [m for m in sys.modules if m.split(".")[0] in ("yt_dlp", "yt_dlp_ejs")]:
         del sys.modules[name]
     if PKG_DIR.exists():
         bad = PKG_DIR.with_name(PKG_DIR.name + ".bad")
@@ -145,7 +216,7 @@ def fetch_latest_release() -> tuple[str, str, str]:
 def check_latest() -> tuple[bool, str, str]:
     # (güncelleme_var, çalışan_sürüm, mesaj)
     current = running_version() or "Bilinmiyor"
-    pending = override_version()
+    pending = usable_override_version()
     latest, _, _ = fetch_latest_release()
     pending_ready = bool(pending) and is_newer(pending, current)
     baseline = pending if pending_ready else current
@@ -181,13 +252,31 @@ def _download_wheel(url: str, expected_sha256: str, dest: Path) -> None:
         raise RuntimeError("İndirilen paketin doğrulama özeti (SHA-256) eşleşmedi.")
 
 
-def _extract_package(wheel_path: Path, target_root: Path) -> None:
+def _fetch_solver_wheel(version: str) -> tuple[str, str]:
+    resp = requests.get(EJS_JSON_URL.format(version=version), timeout=20)
+    resp.raise_for_status()
+    for f in resp.json().get("urls", []):
+        if f.get("packagetype") == "bdist_wheel" and not f.get("yanked"):
+            return str(f.get("url") or ""), str((f.get("digests") or {}).get("sha256") or "")
+    raise RuntimeError(f"YouTube çözücüsü (yt-dlp-ejs {version}) bulunamadı.")
+
+
+def _required_ejs_from_wheel(wheel_path: Path) -> str:
+    with zipfile.ZipFile(wheel_path) as zf:
+        for name in zf.namelist():
+            if name.endswith(".dist-info/METADATA"):
+                m = _EJS_REQUIREMENT_RE.search(zf.read(name).decode("utf-8", errors="replace"))
+                return m.group(1) if m else ""
+    return ""
+
+
+def _extract_package(wheel_path: Path, target_root: Path, package: str = "yt_dlp") -> None:
     with zipfile.ZipFile(wheel_path) as zf:
         if sum(i.file_size for i in zf.infolist()) > MAX_UNPACKED_BYTES:
             raise RuntimeError("Paket açıldığında beklenenden çok büyük; işlem durduruldu.")
         for info in zf.infolist():
             parts = Path(info.filename).parts
-            if not parts or parts[0] != "yt_dlp" or info.is_dir():
+            if not parts or parts[0] != package or info.is_dir():
                 continue
             if ".." in parts or Path(info.filename).is_absolute():
                 raise RuntimeError("Paket içinde geçersiz dosya yolu bulundu.")
@@ -195,7 +284,8 @@ def _extract_package(wheel_path: Path, target_root: Path) -> None:
             out.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, out.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
-    if not (target_root / "yt_dlp" / "__init__.py").is_file() or not (target_root / "yt_dlp" / "version.py").is_file():
+    version_file = "version.py" if package == "yt_dlp" else "_version.py"
+    if not all((target_root / package / f).is_file() for f in ("__init__.py", version_file)):
         raise RuntimeError("İndirilen paket eksik veya bozuk.")
 
 
@@ -220,7 +310,7 @@ def install_latest() -> tuple[bool, str, str]:
         current = running_version() or "Bilinmiyor"
         try:
             latest, url, sha256 = fetch_latest_release()
-            pending = override_version()
+            pending = usable_override_version()
             pending_ready = bool(pending) and is_newer(pending, current)
             baseline = pending if pending_ready else current
             if not is_newer(latest, baseline):
@@ -236,6 +326,13 @@ def install_latest() -> tuple[bool, str, str]:
                 new_root = staging / "root"
                 new_root.mkdir()
                 _extract_package(wheel_file, new_root)
+                # YouTube çözücüsü yt-dlp ile aynı anda, onun istediği sürümde kurulur.
+                solver = _required_ejs_from_wheel(wheel_file)
+                if solver:
+                    solver_file = staging / "ejs.whl"
+                    _download_wheel(*_fetch_solver_wheel(solver), solver_file)
+                    _extract_package(solver_file, new_root, "yt_dlp_ejs")
+                    solver_file.unlink(missing_ok=True)
                 wheel_file.unlink(missing_ok=True)
                 _swap_in(new_root)
             finally:
@@ -270,7 +367,9 @@ def run_in_background(
     # Son denemeden beri min_interval geçmediyse hiçbir şey yapmaz. UI'ı bloklamaz.
     global _last_attempt
     now = time.time()
-    if now - max(_read_stamp(), _last_attempt) < min_interval:
+    # Uyumsuz çözücülü eski paket varsa günlük denetim beklenmeden onarılır.
+    stamp = 0.0 if override_problem() == "solver" else _read_stamp()
+    if now - max(stamp, _last_attempt) < min_interval:
         return False
     if _work_lock.locked():
         return False

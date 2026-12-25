@@ -48,11 +48,12 @@ class _NavButton(QPushButton):
         self.badge_lbl = QLabel()
         self.badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.badge_lbl.setFixedHeight(18)
         self.badge_lbl.hide()
 
         row.addWidget(self.icon_lbl)
         row.addWidget(self.text_lbl, 1)
-        row.addWidget(self.badge_lbl, 0)
+        row.addWidget(self.badge_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._refresh_visuals()
 
@@ -139,7 +140,7 @@ class Sidebar(QFrame):
     def __init__(self, palette: ThemePalette | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("Sidebar")
-        self.setFixedWidth(226)
+        self.setFixedWidth(244)
         self._palette = palette or get_theme()
         self._buttons: dict[str, _NavButton] = {}
         self._current_key = "home"

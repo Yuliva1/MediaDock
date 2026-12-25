@@ -131,8 +131,37 @@ def _run(url: str, opts: dict[str, Any], download: bool) -> dict[str, Any] | Non
 
         opts = {**opts, "js_runtimes": runtimes()}
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        return ydl.extract_info(url, download=download)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download)
+    except ImportError:
+        # İndirilmiş yt-dlp, pakette bulunmayan bir modül istiyorsa gömülü sürümle sürdür.
+        from core import ytdlp_updater
+
+        if not ytdlp_updater.disable_override():
+            raise
+        yt_dlp = _import_yt_dlp()
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download)
+
+
+def fetch_x_status(tweet_id: str) -> dict[str, Any]:
+    """X gönderisinin ham verisi (fotoğraflar dahil); yt-dlp'nin kendi anonim isteğiyle."""
+    yt_dlp = _import_yt_dlp()
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "socket_timeout": 15}) as ydl:
+        ie = ydl.get_info_extractor("Twitter")
+        ie.initialize()
+        return ie._extract_status(tweet_id)
+
+
+def warm_up() -> None:
+    """yt-dlp'yi arka planda yükler; ilk bağlantı beklemeden çözülür."""
+    try:
+        _import_yt_dlp()
+    except Exception as exc:
+        from core.logutil import log_event
+
+        log_event(f"yt-dlp yüklenemedi: {exc}")
 
 
 def _browser_order() -> list[str]:

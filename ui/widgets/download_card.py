@@ -179,7 +179,8 @@ class DownloadCard(QFrame):
     def update_task(self, task: dict[str, Any], initial: bool = False) -> None:
         self._task = dict(task)
         st = str(task.get("status", "queued"))
-        is_audio = task.get("audio_mode", "video") != "video"
+        is_image = task.get("audio_mode") == "image"
+        is_audio = not is_image and task.get("audio_mode", "video") != "video"
 
         self.thumb.set_thumbnail(task.get("thumbnail_path"), is_audio=is_audio)
         dur = float(task.get("duration") or 0.0)
@@ -188,7 +189,10 @@ class DownloadCard(QFrame):
         plat_name, plat_color = resolve_platform_info(task.get("platform"), task.get("url", ""))
         self.platform_badge.set_platform(plat_name, plat_color)
 
-        if is_audio:
+        if is_image:
+            fmt = Path(str(task.get("final_path") or "")).suffix.lstrip(".").upper()
+            spec = f"FOTOĞRAF · {fmt}" if fmt else "FOTOĞRAF"
+        elif is_audio:
             spec = f"SES · {str(task.get('audio_mode', '')).upper()}"
         else:
             spec = f"{task.get('video_format', 'MP4')} · {task.get('quality_label', 'En iyi kalite')}"
@@ -208,7 +212,8 @@ class DownloadCard(QFrame):
         if st == "completed":
             self.progress_bar.set_bar_color(self._palette.success)
             self.status_lbl.setStyleSheet(f"color: {self._palette.success}; font-size: 12px; font-weight: 600;")
-            self.status_lbl.setText("Tamamlandı")
+            note = str(task.get("status_text") or "")
+            self.status_lbl.setText(note if note.startswith("Tamamlandı") else "Tamamlandı")
         elif st == "failed":
             self.progress_bar.set_bar_color(self._palette.danger)
             self.status_lbl.setStyleSheet(f"color: {self._palette.danger}; font-size: 12px; font-weight: 500;")
@@ -257,5 +262,6 @@ class DownloadCard(QFrame):
         self.resume_btn.setVisible(st == "paused")
         self.retry_btn.setVisible(st == "failed")
         self.play_btn.setVisible(st == "completed")
+        self.play_btn.setText("Aç" if is_image else "Oynat")
         self.folder_btn.setVisible(st in ("downloading", "converting", "paused", "completed", "failed"))
         self.cancel_btn.setToolTip("Listeden kaldır" if st == "completed" else "İndirmeyi iptal et")
